@@ -1,0 +1,711 @@
+bash
+
+cat > /home/claude/hm_plan.py << 'PYEOF'
+from reportlab.lib.pagesizes import A4
+from reportlab.lib import colors
+from reportlab.lib.units import mm
+from reportlab.platypus import (SimpleDocTemplate, Paragraph, Spacer, Table,
+                                 TableStyle, PageBreak, HRFlowable, KeepTogether)
+from reportlab.lib.styles import ParagraphStyle
+from reportlab.lib.enums import TA_LEFT, TA_CENTER, TA_RIGHT
+
+W, H = A4
+CYAN     = colors.HexColor("#00C8F0")
+ORANGE   = colors.HexColor("#FF6B35")
+GREEN    = colors.HexColor("#3d8b3d")
+BLUE     = colors.HexColor("#3d7ab5")
+RED      = colors.HexColor("#c44444")
+GOLD     = colors.HexColor("#b5a030")
+PURPLE   = colors.HexColor("#7a6ab5")
+TEAL     = colors.HexColor("#2a9d8f")
+WHITE    = colors.HexColor("#ffffff")
+LIGHT_GY = colors.HexColor("#e8e8e4")
+MID_GY   = colors.HexColor("#cccccc")
+DRK_GY   = colors.HexColor("#888888")
+NEAR_BLK = colors.HexColor("#1a1a1a")
+PANEL    = colors.HexColor("#f0f8ff")
+SAT_BG   = colors.HexColor("#eef2ff")
+SUN_BG   = colors.HexColor("#f0faff")
+REST_BG  = colors.HexColor("#f5f5f5")
+GMAT_BG  = colors.HexColor("#fffbe6")
+SPIN_BG  = colors.HexColor("#e8f4ff")
+
+PHASE_COLORS = {
+    "recovery": (colors.HexColor("#eeebf8"), PURPLE, "RECOVERY"),
+    "gmat":     (colors.HexColor("#fffbe6"), GOLD,   "GMAT BASE"),
+    "build":    (colors.HexColor("#e8eef8"), BLUE,   "BUILD"),
+    "peak":     (colors.HexColor("#e0f5f5"), TEAL,   "PEAK"),
+    "taper":    (colors.HexColor("#fdf8e4"), GOLD,   "TAPER"),
+    "race":     (colors.HexColor("#e8f5ff"), CYAN,   "RACE"),
+}
+
+def ps(name, **kw):
+    d = dict(fontName='Helvetica', fontSize=9, textColor=NEAR_BLK, leading=13)
+    d.update(kw); return ParagraphStyle(name, **d)
+def p(txt, **kw): return Paragraph(txt, ps('_', **kw))
+
+SS = {
+    'sec':   ps('s1', fontName='Helvetica-Bold', fontSize=18, textColor=CYAN, leading=24, spaceBefore=14, spaceAfter=6),
+    'sub':   ps('s2', fontName='Helvetica-Bold', fontSize=11, textColor=NEAR_BLK, leading=15, spaceBefore=7, spaceAfter=3),
+    'body':  ps('s3', fontName='Helvetica', fontSize=9, textColor=colors.HexColor("#333333"), leading=14, spaceAfter=3),
+    'cap':   ps('s5', fontName='Helvetica', fontSize=7.5, textColor=DRK_GY, leading=11),
+    'pace':  ps('s6', fontName='Helvetica-Bold', fontSize=8, textColor=colors.HexColor("#0a5e8a"), leading=11),
+    'thdr':  ps('s8', fontName='Helvetica-Bold', fontSize=8, textColor=WHITE, leading=11, alignment=TA_CENTER),
+    'tbold': ps('s10', fontName='Helvetica-Bold', fontSize=8, textColor=NEAR_BLK, leading=11),
+    'tcell': ps('s9', fontName='Helvetica', fontSize=8, textColor=NEAR_BLK, leading=11),
+    'alert': ps('s11', fontName='Helvetica-BoldOblique', fontSize=8.5, textColor=colors.HexColor("#993300"), leading=13),
+}
+
+def hr_line(story, color=LIGHT_GY, t=0.5, sb=4, sa=4):
+    story.append(Spacer(1, sb*mm))
+    story.append(HRFlowable(width="100%", thickness=t, color=color, spaceAfter=sa*mm))
+
+def page_bg(c, doc):
+    c.saveState()
+    c.setFillColor(WHITE); c.rect(0, 0, W, H, fill=1, stroke=0)
+    c.setFillColor(CYAN); c.rect(0, H-6*mm, W, 6*mm, fill=1, stroke=0)
+    c.setFont("Helvetica", 8); c.setFillColor(DRK_GY)
+    c.drawRightString(W-15*mm, 8*mm, f"Page {doc.page}")
+    c.drawString(15*mm, 8*mm, "Sub 1:40 Half Marathon Plan — Oct 18, 2026")
+    c.restoreState()
+
+DAY_TAGS = {
+    "Rest":      (MID_GY,  "REST"),
+    "Easy":      (GREEN,   "EASY"),
+    "Medium":    (BLUE,    "MEDIUM"),
+    "Spin":      (BLUE,    "SPIN"),
+    "Spin+Gym":  (BLUE,    "SPIN+GYM"),
+    "Gym":       (RED,     "GYM"),
+    "Gym-Opt":   (GOLD,    "GYM OPT"),
+    "Tempo":     (TEAL,    "TEMPO"),
+    "Intervals": (RED,     "INTERVALS"),
+    "Long Run":  (CYAN,    "LONG RUN"),
+    "RACE":      (CYAN,    "RACE"),
+    "Optional":  (GOLD,    "OPTIONAL"),
+    "Strides":   (GREEN,   "STRIDES"),
+}
+
+def week_table(wk, accent):
+    col_widths = [18*mm, 12*mm, 50*mm, 68*mm, 22*mm, 16*mm]
+    rows = [[Paragraph(h, SS['thdr']) for h in ["DATE","DAY","SESSION","DETAILS / EXERCISES","TYPE","PACE"]]]
+    row_bgs = []
+    for date_s, day, session, detail, stype, pace, km in wk["days"]:
+        tag_color, tag_label = DAY_TAGS.get(stype, (MID_GY, stype))
+        rows.append([
+            Paragraph(f"<b>{date_s}</b>", SS['cap']),
+            Paragraph(f"<b>{day}</b>", SS['tbold']),
+            Paragraph(session, SS['tcell']),
+            Paragraph(detail if detail != "—" else "", SS['cap']),
+            p(f"<b>{tag_label}</b>", fontName='Helvetica-Bold', fontSize=7,
+              textColor=tag_color, leading=10, alignment=TA_CENTER),
+            Paragraph(f"<b>{pace}</b>" if pace != "—" else "—", SS['pace']),
+        ])
+        if stype in ("Gym-Opt","Optional"): row_bgs.append(GMAT_BG)
+        elif stype == "Spin":               row_bgs.append(SPIN_BG)
+        elif stype == "Spin+Gym":           row_bgs.append(SPIN_BG)
+        elif day == "Sat":                  row_bgs.append(SAT_BG)
+        elif day == "Sun":                  row_bgs.append(SUN_BG)
+        elif stype == "Rest":               row_bgs.append(REST_BG)
+        elif stype == "RACE":               row_bgs.append(colors.HexColor("#e8f5ff"))
+        else: row_bgs.append(colors.HexColor("#f8f7f5") if len(rows)%2==0 else WHITE)
+    style = [
+        ('BACKGROUND',(0,0),(-1,0),accent),
+        ('VALIGN',(0,0),(-1,-1),'TOP'),
+        ('GRID',(0,0),(-1,-1),0.3,colors.HexColor("#dddddd")),
+        ('ROWBACKGROUNDS',(0,1),(-1,-1),row_bgs),
+        ('LEFTPADDING',(0,0),(-1,-1),4),('RIGHTPADDING',(0,0),(-1,-1),4),
+        ('TOPPADDING',(0,0),(-1,-1),3),('BOTTOMPADDING',(0,0),(-1,-1),3),
+    ]
+    for i,(date_s,day,session,detail,stype,pace,km) in enumerate(wk["days"]):
+        r=i+1
+        if stype=="Rest": style+=[('TEXTCOLOR',(0,r),(2,r),MID_GY)]
+        if stype=="RACE":  style+=[('TEXTCOLOR',(0,r),(2,r),colors.HexColor("#0a5e8a"))]
+    return Table(rows, colWidths=col_widths, style=TableStyle(style), repeatRows=1)
+
+def week_block(wk, accent, bg_col, type_label):
+    run_km = sum(d[6] for d in wk["days"])
+    parts  = [(d[1],d[6]) for d in wk["days"] if d[6]>0]
+    bdown  = "  ·  ".join(f"{day} {km}km" for day,km in parts)
+    hdr = Table([[
+        p(wk["label"], fontName='Helvetica-Bold', fontSize=14, textColor=accent),
+        p(wk["dates"],  fontName='Helvetica', fontSize=10, textColor=DRK_GY, alignment=TA_CENTER),
+        p(f"{run_km} KM", fontName='Helvetica-Bold', fontSize=13, textColor=NEAR_BLK, alignment=TA_RIGHT),
+        p(type_label, fontName='Helvetica-Bold', fontSize=9, textColor=accent, alignment=TA_RIGHT),
+    ]], colWidths=[45*mm,55*mm,40*mm,40*mm])
+    hdr.setStyle(TableStyle([
+        ('BACKGROUND',(0,0),(-1,-1),bg_col),
+        ('LEFTPADDING',(0,0),(-1,-1),8),('RIGHTPADDING',(0,0),(-1,-1),8),
+        ('TOPPADDING',(0,0),(-1,-1),7),('BOTTOMPADDING',(0,0),(-1,-1),2),
+        ('VALIGN',(0,0),(-1,-1),'MIDDLE'),
+        ('LINEBELOW',(0,0),(-1,0),1.5,accent),
+    ]))
+    focus = Paragraph(f"  {wk['focus']}",
+        ps('wf',fontName='Helvetica-Oblique',fontSize=8.5,textColor=DRK_GY,
+           backColor=bg_col,leftIndent=8,rightIndent=8,spaceAfter=1))
+    vol = Paragraph(f"  Running: {bdown}",
+        ps('vl',fontName='Helvetica',fontSize=7.5,textColor=DRK_GY,
+           backColor=bg_col,leftIndent=8,rightIndent=8,spaceAfter=3))
+    return [hdr, focus, vol]
+
+# ─── EXERCISE SHORTHANDS ─────────────────────────────────────────────────────
+LA = "Squat [see prog] · Lunges 3x12 · Step-Ups 3x10 · Hip Thrusts 3x15 · Calf Raise 3x20 · Copenhagen 3x20s"
+LB = "RDL 4x10 · Split Squat 3x10 · Nordic Curl 3x6 · Step-Down 3x12 · Band Walks 3x15 · Glute Bridge 3x15"
+UA = "Push-Ups 3x15 · Shoulder Press 3x12 · Tricep Dips 3x12 · Plank-to-PU 3x10 · Dead Bug 3x10 · Hollow Hold 3x30s"
+UB = "Pull-Ups 3xmax · Bent-Over Row 3x12 · Face Pulls 3x20 · Renegade Row 3x8 · Russian Twist 3x15 · Bird Dog 3x12"
+LA_LIGHT = "BW Squat 3x15 · Lunges 3x12 · Glute Bridge 3x15 · Step-Ups 3x10 · Calf Raise 3x20 · Copenhagen 3x20s"
+COMBINED_LIGHT = "Lower: RDL 3x8 · Split Squat 2x10 · Nordic Curl 2x6 · Step-Down 3x10 · Band Walks. Upper: Push-Ups 3x12 · Row 3x10 · Dead Bug 3x10 · Face Pulls 3x15"
+COMBINED_OPT = "Lower: RDL 3x8 · Split Squat 2x10 · Step-Down 3x10 · Calf Raise 3x15. Upper: Push-Ups 3x10 · Row 3x10 · Dead Bug 3x10"
+SPIN_Z2   = "Z2 spin — easy 85–90rpm, HR 125–135. Active recovery. Flushes legs without loading joints."
+SPIN_Z2B  = "Z2 spin — 85–90rpm, HR 130–140. Aerobic base building without leg stress."
+SPIN_AER  = "Aerobic spin — 85rpm, HR 140–150. Mix seated and 2x5min standing climbs. Builds cardiac output."
+SPIN_REC  = "Easy recovery spin — 80rpm, HR 120–130. Gentle flush. 25min only."
+
+WEEKS = [
+
+ # ── RECOVERY WEEK 1: Jun 14–20 ──────────────────────────────────────────────
+ {"label":"Recovery 1","dates":"Jun 14–20","type":"recovery",
+  "focus":"First run back. Spin replaces rest days — promotes blood flow and recovery without loading legs.",
+  "days":[
+   ("Jun 14","Sun","🌿 Easy 20min jog","First run since Shimla. Stop if legs feel wrong. HR under 130.","Easy","6:30–7:00/km",3),
+   ("Jun 15","Mon","🚴 Easy Spin 25min",SPIN_Z2,"Spin","HR 125–135",0),
+   ("Jun 16","Tue","🌿 Easy 5km","Easy flat run. Fully conversational.","Easy","6:15–6:45/km",5),
+   ("Jun 17","Wed","🚴 Easy Spin 25min",SPIN_Z2,"Spin","HR 125–135",0),
+   ("Jun 18","Thu","🌿 Easy 5km","Easy. Cut to 3km if tired. No pressure.","Easy","6:15–6:45/km",5),
+   ("Jun 19","Fri","🚴 Easy Spin 20min",SPIN_REC,"Spin","HR 120–130",0),
+   ("Jun 20","Sat","🌿 Easy 6km","Easy. Flat. Just moving.","Easy","6:15–6:45/km",6),
+  ]},
+
+ # ── RECOVERY WEEK 2: Jun 21–27 ──────────────────────────────────────────────
+ {"label":"Recovery 2","dates":"Jun 21–27","type":"recovery",
+  "focus":"More spin sessions. First light gym (bodyweight only). First real long run back.",
+  "days":[
+   ("Jun 21","Sun","🌿 Easy Long 12km","First proper long run back. Easy effort. Flat preferred.","Long Run","6:00–6:30/km",12),
+   ("Jun 22","Mon","🚴 Z2 Spin 30min",SPIN_Z2B,"Spin","HR 130–140",0),
+   ("Jun 23","Tue","🌿 Easy 6km","Easy flat run.","Easy","6:00–6:30/km",6),
+   ("Jun 24","Wed","🚴 Z2 Spin 30min + 🏋️ Light Gym (BW)",f"{SPIN_Z2B} Then: {LA_LIGHT}","Spin+Gym","HR 130–140",0),
+   ("Jun 25","Thu","🌿 Easy 8km","Easy. HR under 140.","Easy","6:00–6:30/km",8),
+   ("Jun 26","Fri","🚴 Easy Spin 25min",SPIN_REC,"Spin","HR 120–130",0),
+   ("Jun 27","Sat","🌿 Easy 8km","Easy B2B primer.","Easy","6:00–6:30/km",8),
+  ]},
+
+ # ── RECOVERY WEEK 3: Jun 28–Jul 4 ───────────────────────────────────────────
+ {"label":"Recovery 3","dates":"Jun 28–Jul 4","type":"recovery",
+  "focus":"First strides. Spin continues. Light gym building habit alongside GMAT starting.",
+  "days":[
+   ("Jun 28","Sun","🌿 Easy Long 14km","Easy long run. Flat. No watch pressure.","Long Run","6:00–6:20/km",14),
+   ("Jun 29","Mon","🚴 Z2 Spin 30min",SPIN_Z2B,"Spin","HR 130–140",0),
+   ("Jun 30","Tue","🌿 Easy 8km","Easy. Use as GMAT study break.","Easy","6:00–6:20/km",8),
+   ("Jul 1","Wed","🚴 Z2 Spin 30min + 🏋️ Light Gym (BW)",f"{SPIN_Z2B} Then: {COMBINED_LIGHT}","Spin+Gym","HR 130–140",0),
+   ("Jul 2","Thu","🌿 Easy 8km + Strides","Easy 8km + 4x20s strides @4:30/km. First hint of speed.","Strides","6:00–6:20 / strides @4:30",8),
+   ("Jul 3","Fri","😴 Rest","—","Rest","—",0),
+   ("Jul 4","Sat","🌿 Easy 8km","Easy B2B primer.","Easy","6:00–6:20/km",8),
+  ]},
+
+ # ── GMAT BASE WEEKS ─────────────────────────────────────────────────────────
+ {"label":"GMAT Base 1","dates":"Jul 5–11","type":"gmat",
+  "focus":"GMAT ramping up. Spin on Wednesday with gym. Running stays automatic.",
+  "days":[
+   ("Jul 5","Sun","🌿 Easy Long 16km","Easy long run. Ultra base carrying you.","Long Run","6:00–6:20/km",16),
+   ("Jul 6","Mon","😴 Rest","GMAT focus day.","Rest","—",0),
+   ("Jul 7","Tue","🌿 Easy 8km","Easy. Mental reset from studying.","Easy","6:00–6:20/km",8),
+   ("Jul 8","Wed","🚴 Aerobic Spin 35min + 🏋️ Gym (optional)",f"{SPIN_AER} Then (if energy): {COMBINED_OPT}","Gym-Opt","HR 140–150",0),
+   ("Jul 9","Thu","🌿 Easy 8km + Strides","Easy 8km + 5x20s strides @4:25/km.","Strides","6:00–6:20 / strides @4:25",8),
+   ("Jul 10","Fri","😴 Rest","—","Rest","—",0),
+   ("Jul 11","Sat","🌿 Easy 10km","Easy. Decompress from study.","Easy","6:00–6:15/km",10),
+  ]},
+
+ {"label":"GMAT Base 2","dates":"Jul 12–18","type":"gmat",
+  "focus":"GMAT exam window opens Jul 15. Spin on Wed maintains aerobic base.",
+  "days":[
+   ("Jul 12","Sun","🌿 Easy Long 16km","Easy long run.","Long Run","6:00–6:20/km",16),
+   ("Jul 13","Mon","😴 Rest","GMAT focus.","Rest","—",0),
+   ("Jul 14","Tue","🌿 Easy 8km","Easy. Last normal run before exam week.","Easy","6:00–6:20/km",8),
+   ("Jul 15","Wed","🚴 Aerobic Spin 35min + 🏋️ Gym (optional)",f"{SPIN_AER} Then (if energy): {COMBINED_OPT}","Gym-Opt","HR 140–150",0),
+   ("Jul 16","Thu","🌿 Easy 6–8km","Post-exam or prep day. 6km only if energy low.","Optional","6:00–6:30/km",6),
+   ("Jul 17","Fri","😴 Rest","—","Rest","—",0),
+   ("Jul 18","Sat","🌿 Easy 8km","Easy run — recharge.","Easy","6:00–6:20/km",8),
+  ]},
+
+ {"label":"GMAT Base 3","dates":"Jul 19–25","type":"gmat",
+  "focus":"Post first attempt or deep prep. Keep short and easy. Spin on Wed.",
+  "days":[
+   ("Jul 19","Sun","🌿 Easy Long 14km","Easy long run.","Long Run","6:00–6:20/km",14),
+   ("Jul 20","Mon","😴 Rest","—","Rest","—",0),
+   ("Jul 21","Tue","🌿 Easy 8km","Easy. Mental reset.","Easy","6:00–6:20/km",8),
+   ("Jul 22","Wed","🚴 Aerobic Spin 35min + 🏋️ Gym (optional)",f"{SPIN_AER} Then (if energy): {COMBINED_OPT}","Gym-Opt","HR 140–150",0),
+   ("Jul 23","Thu","🌿 Easy 8km + Strides","Easy 8km + 5x20s strides @4:25/km.","Strides","6:00–6:20 / strides @4:25",8),
+   ("Jul 24","Fri","😴 Rest","—","Rest","—",0),
+   ("Jul 25","Sat","🌿 Easy 10km","Easy.","Easy","6:00–6:15/km",10),
+  ]},
+
+ {"label":"GMAT Base 4","dates":"Jul 26–Aug 1","type":"gmat",
+  "focus":"Hold the base. Spin on Wed. Whether GMAT is done or second attempt coming.",
+  "days":[
+   ("Jul 26","Sun","🌿 Easy Long 16km","Easy long run. Ultra base keeping you fit.","Long Run","6:00–6:20/km",16),
+   ("Jul 27","Mon","😴 Rest","—","Rest","—",0),
+   ("Jul 28","Tue","🌿 Easy 8km","Easy.","Easy","6:00–6:20/km",8),
+   ("Jul 29","Wed","🚴 Aerobic Spin 35min + 🏋️ Gym (optional)",f"{SPIN_AER} Then (if energy): {COMBINED_OPT}","Gym-Opt","HR 140–150",0),
+   ("Jul 30","Thu","🌿 Easy 8km + Strides","Easy 8km + 5x20s strides.","Strides","6:00–6:20 / strides @4:25",8),
+   ("Jul 31","Fri","😴 Rest","—","Rest","—",0),
+   ("Aug 1","Sat","🌿 Easy 10km","Easy.","Easy","6:00–6:15/km",10),
+  ]},
+
+ {"label":"GMAT Base 5","dates":"Aug 2–8","type":"gmat",
+  "focus":"Final push if second attempt. Running stays boring and automatic. Spin Wed.",
+  "days":[
+   ("Aug 2","Sun","🌿 Easy Long 16km","Last big easy long run before HM build.","Long Run","6:00–6:20/km",16),
+   ("Aug 3","Mon","😴 Rest","—","Rest","—",0),
+   ("Aug 4","Tue","🌿 Easy 8km","Easy.","Easy","6:00–6:20/km",8),
+   ("Aug 5","Wed","🚴 Aerobic Spin 35min + 🏋️ Gym (optional)",f"{SPIN_AER} Then (if energy): {COMBINED_OPT}","Gym-Opt","HR 140–150",0),
+   ("Aug 6","Thu","🌿 Easy 8km + Strides","Easy 8km + 5x20s strides.","Strides","6:00–6:20 / strides @4:25",8),
+   ("Aug 7","Fri","😴 Rest","—","Rest","—",0),
+   ("Aug 8","Sat","🌿 Easy 10km","Easy.","Easy","6:00–6:15/km",10),
+  ]},
+
+ {"label":"GMAT Base 6","dates":"Aug 9–15","type":"gmat",
+  "focus":"GMAT window closes Aug 15. Stay easy. HM build starts Sunday Aug 16.",
+  "days":[
+   ("Aug 9","Sun","🌿 Easy Long 14km","Easy. Save legs for HM build next week.","Long Run","6:00–6:20/km",14),
+   ("Aug 10","Mon","😴 Rest","—","Rest","—",0),
+   ("Aug 11","Tue","🌿 Easy 8km","Easy.","Easy","6:00–6:20/km",8),
+   ("Aug 12","Wed","🚴 Aerobic Spin 35min + 🏋️ Gym (optional)",f"{SPIN_AER} Then (if energy): {COMBINED_OPT}","Gym-Opt","HR 140–150",0),
+   ("Aug 13","Thu","🌿 Easy 8km + Strides","Last easy session. HM build starts Sunday.","Strides","6:00–6:20 / strides @4:25",8),
+   ("Aug 14","Fri","😴 Rest","—","Rest","—",0),
+   ("Aug 15","Sat","🌿 Easy 8km","Final GMAT phase run.","Easy","6:00–6:15/km",8),
+  ]},
+
+ # ── HM BUILD ─────────────────────────────────────────────────────────────────
+ # Mon — Easy 8km + Spin + Upper Body (specified)
+ # Tue — Quality run
+ # Wed — Lower Body gym (specified)
+ # Thu — Easy run
+ # Fri — FULL REST
+ # Sat — Medium B2B
+ # Sun — Long run
+
+ {"label":"HM Build 1","dates":"Aug 16–22","type":"build",
+  "focus":"GMAT done. First quality session. Full weekly structure kicks in.",
+  "days":[
+   ("Aug 16","Sun","🏃 Long 18km","Easy long run. Flat. Ease into the build.","Long Run","5:50–6:10/km",18),
+   ("Aug 17","Mon",f"🌿 8km + 🚴 Spin 30min + 💪 Upper A",f"Easy 8km. Spin 30min Z2 (HR 130–140). Then: {UA}","Spin+Gym","6:00–6:15/km",8),
+   ("Aug 18","Tue","🔥 Tempo: 2x3km","2km WU → 2x3km @4:40–4:55/km (3min rest) → 2km CD.","Tempo","4:40–4:55/km",10),
+   ("Aug 19","Wed",f"🦵 Lower A — Squat 3x5 @50kg",LA,"Gym","—",0),
+   ("Aug 20","Thu","🌿 Easy 10km","Easy flat run.","Easy","6:00–6:15/km",10),
+   ("Aug 21","Fri","😴 FULL REST","—","Rest","—",0),
+   ("Aug 22","Sat","🌿 Medium 10km (B2B)","Steady aerobic. Not easy, not hard.","Medium","5:40–5:55/km",10),
+  ]},
+
+ {"label":"HM Build 2","dates":"Aug 23–29","type":"build",
+  "focus":"First intervals. Finding speed. Upper B this week.",
+  "days":[
+   ("Aug 23","Sun","🏃 Long 20km","Long run on Sat fatigue.","Long Run","5:45–6:00/km",20),
+   ("Aug 24","Mon",f"🌿 8km + 🚴 Spin 35min + 💪 Upper B",f"Easy 8km. Aerobic spin 35min (HR 140–150). Then: {UB}","Spin+Gym","6:00–6:15/km",8),
+   ("Aug 25","Tue","⚡ Intervals: 6x1km","2km WU → 6x1km @4:30–4:40/km (90s rest) → 2km CD.","Intervals","4:30–4:40/km",11),
+   ("Aug 26","Wed",f"🦵 Lower B — RDL + Split Squat",LB,"Gym","—",0),
+   ("Aug 27","Thu","🌿 Easy 10km","Easy flat run.","Easy","6:00–6:15/km",10),
+   ("Aug 28","Fri","😴 FULL REST","—","Rest","—",0),
+   ("Aug 29","Sat","🌿 Medium 10km (B2B)","Steady B2B primer.","Medium","5:40–5:55/km",10),
+  ]},
+
+ {"label":"HM Build 3","dates":"Aug 30–Sep 5","type":"build",
+  "focus":"Tempo gets longer. 4:44/km starting to feel like yours. Back to Upper A.",
+  "days":[
+   ("Aug 30","Sun","🏃 Long 22km","Long run.","Long Run","5:40–5:55/km",22),
+   ("Aug 31","Mon",f"🌿 8km + 🚴 Spin 35min + 💪 Upper A",f"Easy 8km. Aerobic spin 35min. Then: {UA}","Spin+Gym","6:00–6:15/km",8),
+   ("Sep 1","Tue","🔥 Tempo: 8km","2km WU → 8km @4:44–4:55/km → 2km CD. HM race pace zone.","Tempo","4:44–4:55/km",12),
+   ("Sep 2","Wed",f"🦵 Lower A — Squat 4x4 @57kg",LA,"Gym","—",0),
+   ("Sep 3","Thu","🌿 Easy 12km","Easy flat run.","Easy","6:00–6:15/km",12),
+   ("Sep 4","Fri","😴 FULL REST","—","Rest","—",0),
+   ("Sep 5","Sat","🌿 Medium 12km (B2B)","Steady B2B.","Medium","5:35–5:50/km",12),
+  ]},
+
+ {"label":"HM Build 4","dates":"Sep 6–12","type":"build",
+  "focus":"Volume builds. Two quality sessions every week now. Upper B.",
+  "days":[
+   ("Sep 6","Sun","🏃 Long 24km","Long run.","Long Run","5:35–5:55/km",24),
+   ("Sep 7","Mon",f"🌿 8km + 🚴 Spin 35min + 💪 Upper B",f"Easy 8km. Aerobic spin 35min. Then: {UB}","Spin+Gym","6:00–6:15/km",8),
+   ("Sep 8","Tue","⚡ Intervals: 8x800m","2km WU → 8x800m @4:25–4:35/km (90s rest) → 2km CD.","Intervals","4:25–4:35/km",12),
+   ("Sep 9","Wed",f"🦵 Lower B — RDL + Split Squat",LB,"Gym","—",0),
+   ("Sep 10","Thu","🌿 Easy 12km","Easy flat run.","Easy","6:00–6:15/km",12),
+   ("Sep 11","Fri","😴 FULL REST","—","Rest","—",0),
+   ("Sep 12","Sat","🌿 Medium 12km (B2B)","Steady B2B.","Medium","5:35–5:50/km",12),
+  ]},
+
+ {"label":"HM Peak 1","dates":"Sep 13–19","type":"peak",
+  "focus":"🔑 Race pace simulation. Sub-1:40 starts to feel real. Upper A.",
+  "days":[
+   ("Sep 13","Sun","🏃 Long 25km","Long run on Sat fatigue.","Long Run","5:35–5:50/km",25),
+   ("Sep 14","Mon",f"🌿 8km + 🚴 Spin 40min + 💪 Upper A",f"Easy 8km. Aerobic spin 40min. Then: {UA}","Spin+Gym","6:00–6:15/km",8),
+   ("Sep 15","Tue","🏁 HM Sim: 10km @Race Pace","2km WU → 10km @4:44/km → 2km CD. Race conditions. Race mindset.","Tempo","4:44/km",14),
+   ("Sep 16","Wed",f"🦵 Lower A — Squat 4x3 @62kg",LA,"Gym","—",0),
+   ("Sep 17","Thu","🌿 Easy 12km","Easy flat run.","Easy","6:00–6:15/km",12),
+   ("Sep 18","Fri","😴 FULL REST","—","Rest","—",0),
+   ("Sep 19","Sat","🌿 Medium 12km (B2B)","Steady B2B.","Medium","5:35–5:50/km",12),
+  ]},
+
+ {"label":"HM Peak 2","dates":"Sep 20–26","type":"peak",
+  "focus":"🔑 Biggest week. 14km tempo. Race pace automatic. Upper B.",
+  "days":[
+   ("Sep 20","Sun","🏃 Long 24km","Long run.","Long Run","5:35–5:50/km",24),
+   ("Sep 21","Mon",f"🌿 8km + 🚴 Spin 40min + 💪 Upper B",f"Easy 8km. Aerobic spin 40min. Then: {UB}","Spin+Gym","6:00–6:15/km",8),
+   ("Sep 22","Tue","🔥 Tempo: 14km","3km WU → 14km @4:44–4:52/km → 2km CD. Your confidence run.","Tempo","4:44–4:52/km",19),
+   ("Sep 23","Wed",f"🦵 Lower B — RDL + Split Squat",LB,"Gym","—",0),
+   ("Sep 24","Thu","🌿 Easy 12km","Easy flat run.","Easy","6:00–6:15/km",12),
+   ("Sep 25","Fri","😴 FULL REST","—","Rest","—",0),
+   ("Sep 26","Sat","🌿 Medium 12km (B2B)","Steady B2B.","Medium","5:35–5:50/km",12),
+  ]},
+
+ {"label":"HM Taper 1","dates":"Sep 27–Oct 3","type":"taper",
+  "focus":"📉 Taper begins. Volume drops 25%. Keep sharpness. Upper A.",
+  "days":[
+   ("Sep 27","Sun","🏃 Long 18km","Last run with real volume.","Long Run","5:40–5:55/km",18),
+   ("Sep 28","Mon",f"🌿 8km + 🚴 Spin 30min + 💪 Upper A (light)",f"Easy 8km. Easy spin 30min. Light weights: {UA}","Spin+Gym","6:00–6:15/km",8),
+   ("Sep 29","Tue","⚡ Intervals: 6x1km","2km WU → 6x1km @4:30–4:40/km → 2km CD.","Intervals","4:30–4:40/km",10),
+   ("Sep 30","Wed",f"🦵 Lower A — Squat 3x4 @55kg (reduced)",f"25% volume drop: {LA}","Gym","—",0),
+   ("Oct 1","Thu","🌿 Easy 10km","Easy flat run.","Easy","6:00–6:15/km",10),
+   ("Oct 2","Fri","😴 FULL REST","—","Rest","—",0),
+   ("Oct 3","Sat","🌿 Easy 10km (B2B)","Easy taper run.","Easy","6:00–6:15/km",10),
+  ]},
+
+ {"label":"HM Taper 2","dates":"Oct 4–10","type":"taper",
+  "focus":"Feel fast, don't force it. Bodyweight gym only. Upper B.",
+  "days":[
+   ("Oct 4","Sun","🏃 Long 14km","Easy-moderate. Last run with real length.","Long Run","5:45–6:00/km",14),
+   ("Oct 5","Mon",f"🌿 8km + 🚴 Spin 25min + 💪 Upper B (light)",f"Easy 8km. Easy spin 25min. Light: {UB}","Spin+Gym","6:00–6:15/km",8),
+   ("Oct 6","Tue","🔥 Tempo: 6km","2km WU → 6km @4:40–4:48/km → 2km CD.","Tempo","4:40–4:48/km",10),
+   ("Oct 7","Wed","🦵 Lower B — Bodyweight only","BW only — no barbell: BW Squat 3x15 · Lunges 3x12 · Glute Bridge 3x15 · Step-Down 3x12 · Band Walks · Calf Raise 3x20","Gym","—",0),
+   ("Oct 8","Thu","🌿 Easy 8km + Strides","Easy 8km + 5x20s strides @4:20/km.","Strides","6:00–6:15 / strides @4:20",8),
+   ("Oct 9","Fri","😴 FULL REST","—","Rest","—",0),
+   ("Oct 10","Sat","🌿 Easy 8km","Easy taper run.","Easy","6:00–6:15/km",8),
+  ]},
+
+ {"label":"Race Week","dates":"Oct 11–18","type":"race",
+  "focus":"🏁 You are ready. Everything is done. Show up fresh.",
+  "days":[
+   ("Oct 11","Sun","🏃 Easy 12km","Easy-moderate. Last run with some length.","Long Run","5:50–6:00/km",12),
+   ("Oct 12","Mon","🌿 Easy 5km","Short easy shakeout. No gym.","Easy","6:10–6:20/km",5),
+   ("Oct 13","Tue","🌿 4km + Strides","4km easy + 4x15s strides @4:20/km.","Strides","6:10 / strides @4:20",4),
+   ("Oct 14","Wed","😴 Rest + Race Prep","Bib, kit, nutrition, sleep plan.","Rest","—",0),
+   ("Oct 15","Thu","😴 Rest + Carb Load","Increase carbs every meal. No new foods.","Rest","—",0),
+   ("Oct 16","Fri","🌿 Shakeout 4km","Easy 4km + 3x15s strides. Done by noon.","Strides","6:10 / strides @4:20",4),
+   ("Oct 17","Sat","😴 REST — Race Eve","Sleep 8hrs. Normal dinner. Kit laid out. Bed early.","Rest","—",0),
+   ("Oct 18","Sun","🏆 RACE DAY — Sub 1:40 HM","Km 0–5: 4:48–4:52/km — patient. Km 5–16: lock @4:44/km. Km 16–21: empty the tank.","RACE","4:44/km — negative split",21),
+  ]},
+]
+
+SQUAT_PROG = [
+    ("Build 1 (Aug 19)","3x5 @ 50kg","Re-entry. Technique — 3s descent, full depth, brace."),
+    ("Build 2 (Aug 26)","4x4 @ 55kg","Building back."),
+    ("Build 3 (Sep 2)", "4x4 @ 57kg","Steady progress."),
+    ("Build 4 (Sep 9)", "4x4 @ 60kg","Getting back to peak."),
+    ("Peak 1 (Sep 16)", "4x3 @ 62kg","Heavy. Warm up 2 sets first."),
+    ("Peak 2 (Sep 23)", "4x3 @ 65kg","Near 3RM. Perfect brace + depth."),
+    ("Taper 1 (Sep 30)","3x4 @ 55kg","Volume drops 25%."),
+    ("Taper 2 (Oct 7)", "Bodyweight",  "No barbell. Bodyweight only."),
+    ("Race Week",       "None",         "No squats at all."),
+]
+LOWER_A_EX = [
+    ("Barbell Back Squat","See table above","3RM 70kg. Always first. 2 warm-up sets."),
+    ("Walking Lunges","3x12 each","Add dumbbells progressively."),
+    ("Step-Ups","3x10 each","Single-leg power."),
+    ("Hip Thrusts","3x15","Glute drive — critical for race pace."),
+    ("Single-Leg Calf Raise","3x20 each","Ankle stability."),
+    ("Copenhagen Adductor Hold","3x20s each","Injury prevention."),
+]
+LOWER_B_EX = [
+    ("Romanian Deadlift","4x10","Posterior chain foundation."),
+    ("Bulgarian Split Squat","3x10 each","Primary HM power exercise."),
+    ("Nordic Hamstring Curl","3x6–8","Hamstring protection."),
+    ("Lateral Band Walks","3x15 each","Hip abductor — knee health."),
+    ("Eccentric Step-Down","3x12 each","Quad control — HM descents."),
+    ("Glute Bridge (weighted)","3x15","Hip drive for race pace."),
+]
+UPPER_A_EX = [
+    ("Push-Ups (slow tempo)","3x15","Arm drive + chest."),
+    ("Dumbbell Shoulder Press","3x12","Upright posture over 21km."),
+    ("Tricep Dips","3x12","Arm drive efficiency."),
+    ("Plank to Push-Up","3x10","Full core stability."),
+    ("Dead Bug","3x10 each","Anti-extension core."),
+    ("Hollow Hold","3x30s","Lower back protection."),
+]
+UPPER_B_EX = [
+    ("Pull-Ups / Assisted","3x max (aim 6–8)","Running posture + arm drive."),
+    ("Dumbbell Bent-Over Row","3x12 each","Back strength."),
+    ("Face Pulls","3x20","Shoulder health."),
+    ("Renegade Row","3x8 each","Anti-rotation core."),
+    ("Russian Twists (weighted)","3x15 each","Rotational core."),
+    ("Bird Dog","3x12 each","Lumbar stability."),
+]
+
+def str_table(exercises, accent):
+    rows = [[Paragraph(h, SS['thdr']) for h in ["EXERCISE","SETS / REPS","NOTE"]]]
+    for name, sets, note in exercises:
+        rows.append([Paragraph(f"<b>{name}</b>", SS['tbold']),
+                     Paragraph(sets, SS['pace']), Paragraph(note, SS['cap'])])
+    t = Table(rows, colWidths=[55*mm,30*mm,97*mm])
+    t.setStyle(TableStyle([
+        ('BACKGROUND',(0,0),(-1,0),accent),
+        ('GRID',(0,0),(-1,-1),0.3,LIGHT_GY),
+        ('ROWBACKGROUNDS',(0,1),(-1,-1),[colors.HexColor("#f8f7f5"),WHITE]),
+        ('VALIGN',(0,0),(-1,-1),'MIDDLE'),
+        ('LEFTPADDING',(0,0),(-1,-1),5),('RIGHTPADDING',(0,0),(-1,-1),5),
+        ('TOPPADDING',(0,0),(-1,-1),4),('BOTTOMPADDING',(0,0),(-1,-1),4),
+    ]))
+    return t
+
+def build_pdf(path):
+    doc = SimpleDocTemplate(path, pagesize=A4,
+                            leftMargin=15*mm, rightMargin=15*mm,
+                            topMargin=18*mm, bottomMargin=18*mm)
+    story = []
+    total_km = sum(sum(d[6] for d in wk["days"]) for wk in WEEKS)
+
+    # COVER
+    story.append(Spacer(1, 16*mm))
+    story.append(Paragraph("SUB 1:40",
+        ps('ct', fontName='Helvetica-Bold', fontSize=48, textColor=CYAN, leading=54)))
+    story.append(Spacer(1, 2*mm))
+    story.append(Paragraph("Half Marathon Plan  ·  Jun 14 – Oct 18, 2026  ·  GMAT + Race",
+        ps('cs', fontName='Helvetica', fontSize=13, textColor=DRK_GY, leading=20)))
+    story.append(Spacer(1, 6*mm))
+    story.append(HRFlowable(width="100%", thickness=1, color=CYAN))
+    story.append(Spacer(1, 6*mm))
+
+    ultra_box = Table([[
+        p("🏆  SHIMLA 50K", fontName='Helvetica-Bold', fontSize=10, textColor=ORANGE),
+        p("47.97 km  ·  9:29:19  ·  5 seconds stopped  ·  Jun 6, 2026",
+          fontName='Helvetica', fontSize=9, textColor=NEAR_BLK, leading=14),
+    ]], colWidths=[40*mm, 140*mm])
+    ultra_box.setStyle(TableStyle([
+        ('BACKGROUND',(0,0),(-1,-1),colors.HexColor("#fff4ef")),
+        ('BOX',(0,0),(-1,-1),1.5,ORANGE),
+        ('LEFTPADDING',(0,0),(-1,-1),10),('RIGHTPADDING',(0,0),(-1,-1),10),
+        ('TOPPADDING',(0,0),(-1,-1),7),('BOTTOMPADDING',(0,0),(-1,-1),7),
+        ('VALIGN',(0,0),(-1,-1),'MIDDLE'),
+    ]))
+    story.append(ultra_box)
+    story.append(Spacer(1, 6*mm))
+
+    stats = Table([
+        [p("1:39:44",  fontName='Helvetica-Bold', fontSize=28, textColor=CYAN, alignment=TA_CENTER),
+         p("4:44/km",  fontName='Helvetica-Bold', fontSize=28, textColor=CYAN, alignment=TA_CENTER),
+         p("18 WEEKS", fontName='Helvetica-Bold', fontSize=26, textColor=CYAN, alignment=TA_CENTER),
+         p(f"{total_km} KM", fontName='Helvetica-Bold', fontSize=26, textColor=CYAN, alignment=TA_CENTER)],
+        [p("Target Time",fontName='Helvetica',fontSize=8,textColor=DRK_GY,alignment=TA_CENTER),
+         p("Target Pace",fontName='Helvetica',fontSize=8,textColor=DRK_GY,alignment=TA_CENTER),
+         p("Plan Length",fontName='Helvetica',fontSize=8,textColor=DRK_GY,alignment=TA_CENTER),
+         p("Total Running Volume",fontName='Helvetica',fontSize=8,textColor=DRK_GY,alignment=TA_CENTER)],
+    ], colWidths=[45*mm]*4)
+    stats.setStyle(TableStyle([
+        ('BACKGROUND',(0,0),(-1,-1),PANEL),
+        ('GRID',(0,0),(-1,-1),0.3,LIGHT_GY),
+        ('TOPPADDING',(0,0),(-1,-1),8),('BOTTOMPADDING',(0,0),(-1,-1),8),
+    ]))
+    story.append(stats)
+    story.append(Spacer(1, 6*mm))
+
+    phases = [
+        [p("PHASE",fontName='Helvetica-Bold',fontSize=8,textColor=WHITE,alignment=TA_CENTER),
+         p("DATES",fontName='Helvetica-Bold',fontSize=8,textColor=WHITE,alignment=TA_CENTER),
+         p("FOCUS",fontName='Helvetica-Bold',fontSize=8,textColor=WHITE,alignment=TA_CENTER),
+         p("SESSION LOAD",fontName='Helvetica-Bold',fontSize=8,textColor=WHITE,alignment=TA_CENTER)],
+        [p("Ultra Recovery",fontName='Helvetica-Bold',fontSize=9,textColor=PURPLE),
+         p("Jun 14–Jul 4",fontName='Helvetica',fontSize=8,textColor=DRK_GY),
+         p("Easy running + spin sessions daily. Light BW gym from W2.",fontName='Helvetica',fontSize=8,textColor=NEAR_BLK,leading=12),
+         p("Run 3–4x · Spin 3x · Light gym optional",fontName='Helvetica',fontSize=8,textColor=DRK_GY)],
+        [p("GMAT Base",fontName='Helvetica-Bold',fontSize=9,textColor=GOLD),
+         p("Jul 5–Aug 15",fontName='Helvetica',fontSize=8,textColor=DRK_GY),
+         p("GMAT priority. Easy runs + strides. Spin+gym Wed (optional).",fontName='Helvetica',fontSize=8,textColor=NEAR_BLK,leading=12),
+         p("Run 4x · Spin Wed · Gym Wed (optional)",fontName='Helvetica',fontSize=8,textColor=DRK_GY)],
+        [p("HM Race Build",fontName='Helvetica-Bold',fontSize=9,textColor=TEAL),
+         p("Aug 16–Sep 26",fontName='Helvetica',fontSize=8,textColor=DRK_GY),
+         p("Full structure. 2 quality sessions. Spin+Upper Mon. Lower Wed.",fontName='Helvetica',fontSize=8,textColor=NEAR_BLK,leading=12),
+         p("Run 6x · Spin Mon · Gym Mon+Wed",fontName='Helvetica',fontSize=8,textColor=DRK_GY)],
+        [p("Taper + Race",fontName='Helvetica-Bold',fontSize=9,textColor=CYAN),
+         p("Sep 27–Oct 18",fontName='Helvetica',fontSize=8,textColor=DRK_GY),
+         p("Volume drops. Legs get springy. Race day.",fontName='Helvetica',fontSize=8,textColor=NEAR_BLK,leading=12),
+         p("Reducing to race",fontName='Helvetica',fontSize=8,textColor=DRK_GY)],
+    ]
+    ph_t = Table(phases, colWidths=[32*mm,28*mm,80*mm,40*mm])
+    ph_t.setStyle(TableStyle([
+        ('BACKGROUND',(0,0),(-1,0),NEAR_BLK),
+        ('BACKGROUND',(0,1),(-1,1),colors.HexColor("#eeebf8")),
+        ('BACKGROUND',(0,2),(-1,2),colors.HexColor("#fffbe6")),
+        ('BACKGROUND',(0,3),(-1,3),colors.HexColor("#e0f5f5")),
+        ('BACKGROUND',(0,4),(-1,4),colors.HexColor("#e8f5ff")),
+        ('GRID',(0,0),(-1,-1),0.3,LIGHT_GY),
+        ('LEFTPADDING',(0,0),(-1,-1),6),('RIGHTPADDING',(0,0),(-1,-1),6),
+        ('TOPPADDING',(0,0),(-1,-1),5),('BOTTOMPADDING',(0,0),(-1,-1),5),
+        ('VALIGN',(0,0),(-1,-1),'MIDDLE'),
+    ]))
+    story.append(ph_t)
+    story.append(Spacer(1, 5*mm))
+
+    # Spin colour key
+    legend = Table([[
+        p("🔵  Blue rows",fontName='Helvetica-Bold',fontSize=8,textColor=BLUE),
+        p("= Spin session or Spin+Gym combined",fontName='Helvetica',fontSize=8,textColor=NEAR_BLK),
+        p("🟡  Yellow rows",fontName='Helvetica-Bold',fontSize=8,textColor=GOLD),
+        p("= Optional (GMAT phase — skip freely if exam demands it)",fontName='Helvetica',fontSize=8,textColor=NEAR_BLK),
+    ]], colWidths=[22*mm,68*mm,22*mm,68*mm])
+    legend.setStyle(TableStyle([
+        ('BACKGROUND',(0,0),(1,0),SPIN_BG),
+        ('BACKGROUND',(2,0),(3,0),GMAT_BG),
+        ('GRID',(0,0),(-1,-1),0.3,LIGHT_GY),
+        ('LEFTPADDING',(0,0),(-1,-1),6),('TOPPADDING',(0,0),(-1,-1),5),('BOTTOMPADDING',(0,0),(-1,-1),5),
+        ('VALIGN',(0,0),(-1,-1),'MIDDLE'),
+    ]))
+    story.append(legend)
+    story.append(PageBreak())
+
+    # RACE STRATEGY
+    story.append(Paragraph("Race Day Strategy", SS['sec']))
+    hr_line(story, CYAN, 1)
+    story.append(Paragraph(
+        "Target: 4:44/km = 1:39:44. Ultra base means the engine is enormous. "
+        "The only risk is going out too fast. First 5km must feel embarrassingly easy.",
+        SS['body']))
+    story.append(Spacer(1,4*mm))
+    strat_rows = [[Paragraph(h, SS['thdr']) for h in ["SECTION","RACE CUE","TARGET"]]]
+    for km,cue,target in [
+        ("Km 0–5",  "Patience. 4:48–4:52/km. Feels too easy. That's correct.","4:48–4:52/km"),
+        ("Km 5–10", "Settle into 4:44/km. Controlled, not easy, not hard.","4:44/km"),
+        ("Km 10–16","Lock it in. HR rising. Hold form. Short arm swing.","4:44/km"),
+        ("Km 16–18","Last decision point. Feeling good? Push slightly.","4:40–4:44/km"),
+        ("Km 18–21","Empty the tank. This is what you trained for.","Everything"),
+    ]:
+        strat_rows.append([
+            p(f"<b>{km}</b>",fontName='Helvetica-Bold',fontSize=9,textColor=CYAN),
+            p(cue,fontName='Helvetica',fontSize=9,textColor=colors.HexColor("#333"),leading=14),
+            p(f"<b>{target}</b>",fontName='Helvetica-Bold',fontSize=8,textColor=colors.HexColor("#0a5e8a"),leading=11),
+        ])
+    st = Table(strat_rows, colWidths=[20*mm,120*mm,40*mm])
+    st.setStyle(TableStyle([
+        ('BACKGROUND',(0,0),(-1,0),CYAN),
+        ('GRID',(0,0),(-1,-1),0.3,LIGHT_GY),
+        ('ROWBACKGROUNDS',(0,1),(-1,-1),[SUN_BG,WHITE]),
+        ('LEFTPADDING',(0,0),(-1,-1),5),('RIGHTPADDING',(0,0),(-1,-1),5),
+        ('TOPPADDING',(0,0),(-1,-1),4),('BOTTOMPADDING',(0,0),(-1,-1),4),
+        ('VALIGN',(0,0),(-1,-1),'MIDDLE'),
+    ]))
+    story.append(st)
+    story.append(Spacer(1,6*mm))
+
+    story.append(Paragraph("Pace Zones", SS['sub']))
+    story.append(Spacer(1,2*mm))
+    z_rows = [[Paragraph(h, SS['thdr']) for h in ["ZONE","NAME","PACE","HR %","FEEL"]]]
+    for z,name,pace,hr_p,feel,bg in [
+        ("Z1","Recovery","6:30–7:00/km","60–65%","Fully conversational",colors.HexColor("#eaf5ea")),
+        ("Z2","Aerobic Base","6:00–6:30/km","65–75%","Easy conversation",colors.HexColor("#e8eef8")),
+        ("Z3","Steady","5:20–5:50/km","75–85%","Short phrases",colors.HexColor("#fdf8e4")),
+        ("Z4","Threshold / Race","4:44–5:05/km","85–90%","Few words, 20–40min",colors.HexColor("#e0f5f5")),
+        ("Z5","Interval","4:15–4:44/km","90–95%","Cannot speak",colors.HexColor("#fceaea")),
+    ]:
+        z_rows.append([
+            p(f"<b>{z}</b>",fontName='Helvetica-Bold',fontSize=8,textColor=NEAR_BLK),
+            p(name,fontName='Helvetica',fontSize=8,textColor=NEAR_BLK,leading=11),
+            p(f"<b>{pace}</b>",fontName='Helvetica-Bold',fontSize=8,textColor=colors.HexColor("#0a5e8a"),leading=11),
+            p(hr_p,fontName='Helvetica',fontSize=8,textColor=NEAR_BLK,leading=11),
+            p(feel,fontName='Helvetica',fontSize=7.5,textColor=DRK_GY,leading=11),
+        ])
+    zt = Table(z_rows, colWidths=[13*mm,38*mm,35*mm,22*mm,72*mm])
+    zt.setStyle(TableStyle([
+        ('BACKGROUND',(0,0),(-1,0),NEAR_BLK),
+        ('ROWBACKGROUNDS',(0,1),(-1,-1),[colors.HexColor("#eaf5ea"),colors.HexColor("#e8eef8"),
+                                          colors.HexColor("#fdf8e4"),colors.HexColor("#e0f5f5"),
+                                          colors.HexColor("#fceaea")]),
+        ('GRID',(0,0),(-1,-1),0.3,LIGHT_GY),
+        ('LEFTPADDING',(0,0),(-1,-1),5),
+        ('TOPPADDING',(0,0),(-1,-1),4),('BOTTOMPADDING',(0,0),(-1,-1),4),
+    ]))
+    story.append(zt)
+    story.append(PageBreak())
+
+    # STRENGTH
+    story.append(Paragraph("Strength Library", SS['sec']))
+    hr_line(story, RED, 1)
+    story.append(Paragraph(
+        "Recovery phase: bodyweight only. GMAT phase: combined lower+upper optional session on Wednesday. "
+        "HM build phase: Lower A/B on Wednesday, Upper A/B on Monday combined with spin. "
+        "Exercises listed in full in every week's detail column.",
+        SS['body']))
+    story.append(Spacer(1,4*mm))
+
+    story.append(Paragraph("Barbell Back Squat — Progressive Loading", SS['sub']))
+    story.append(Paragraph("3RM: 70kg. Always squat FIRST. 2 warm-up sets before working sets.", SS['cap']))
+    story.append(Spacer(1,2*mm))
+    sq_rows = [[Paragraph(h, SS['thdr']) for h in ["WEEK","SETS / REPS / WEIGHT","NOTE"]]]
+    for wk_l,scheme,note in SQUAT_PROG:
+        sq_rows.append([
+            p(f"<b>{wk_l}</b>",fontName='Helvetica-Bold',fontSize=8,textColor=NEAR_BLK),
+            p(f"<b>{scheme}</b>",fontName='Helvetica-Bold',fontSize=8,textColor=colors.HexColor("#0a5e8a"),leading=11),
+            p(note,fontName='Helvetica',fontSize=7.5,textColor=DRK_GY,leading=11),
+        ])
+    sq_t = Table(sq_rows, colWidths=[35*mm,42*mm,105*mm])
+    sq_t.setStyle(TableStyle([
+        ('BACKGROUND',(0,0),(-1,0),RED),
+        ('GRID',(0,0),(-1,-1),0.3,LIGHT_GY),
+        ('ROWBACKGROUNDS',(0,1),(-1,-1),[colors.HexColor("#f8f7f5"),WHITE]),
+        ('LEFTPADDING',(0,0),(-1,-1),5),('RIGHTPADDING',(0,0),(-1,-1),5),
+        ('TOPPADDING',(0,0),(-1,-1),3),('BOTTOMPADDING',(0,0),(-1,-1),3),
+        ('VALIGN',(0,0),(-1,-1),'MIDDLE'),
+    ]))
+    story.append(sq_t)
+    story.append(Spacer(1,6*mm))
+
+    for title,exercises,ac,note in [
+        ("Lower Body A — Power & Stability  (40–45 min)",LOWER_A_EX,RED,"Wednesday in HM build. Squat first while fresh."),
+        ("Lower Body B — Posterior Chain  (40 min)",LOWER_B_EX,RED,"Alternates with A every week. Hip drive focus."),
+        ("Upper Body A — Push + Core  (35 min)",UPPER_A_EX,BLUE,"Monday combined with spin. Done after spin."),
+        ("Upper Body B — Pull + Core  (35 min)",UPPER_B_EX,BLUE,"Alternates with A every week."),
+    ]:
+        story.append(Paragraph(title, SS['sub']))
+        story.append(Paragraph(note, SS['cap']))
+        story.append(Spacer(1,2*mm))
+        story.append(str_table(exercises, ac))
+        story.append(Spacer(1,5*mm))
+
+    story.append(Paragraph(
+        "GMAT phase gym: skip freely. HM build: never train to failure. Reduce 20% in taper. "
+        "Bodyweight only from Taper 2 onwards.",
+        SS['alert']))
+    story.append(PageBreak())
+
+    # WEEKLY PLAN
+    story.append(Paragraph("18-Week Plan", SS['sec']))
+    story.append(Paragraph("Jun 14 – Oct 18, 2026  ·  Weeks run Sun→Sat  ·  Long run Sunday  ·  Friday always rest", SS['sub']))
+    hr_line(story, CYAN, 1)
+    story.append(Paragraph(
+        "Exercises listed in full in the Details column of every gym session. "
+        "Blue rows = spin. Yellow rows = optional GMAT sessions. "
+        "Cyan = Sunday long run. Blue-tinted = Saturday B2B.",
+        SS['body']))
+    story.append(Spacer(1,5*mm))
+
+    for wk in WEEKS:
+        bg_col, accent, type_label = PHASE_COLORS[wk["type"]]
+        story.append(KeepTogether(
+            week_block(wk, accent, bg_col, type_label) + [week_table(wk, accent)]
+        ))
+        story.append(Spacer(1,6*mm))
+
+    def cover_template(c, doc):
+        c.saveState()
+        c.setFillColor(colors.HexColor("#f0f8ff"))
+        c.rect(0, 0, W, H, fill=1, stroke=0)
+        c.setFillColor(CYAN); c.rect(0, H-8*mm, W, 8*mm, fill=1, stroke=0)
+        c.setFillColor(NEAR_BLK); c.rect(0, 0, W, 12*mm, fill=1, stroke=0)
+        c.setFont("Helvetica", 8); c.setFillColor(DRK_GY)
+        c.drawString(15*mm, 4*mm,
+            "Sub 1:40 HM  ·  Jun 14–Oct 18, 2026  ·  GMAT + Race  ·  4:44/km  ·  Exercises specified")
+        c.restoreState()
+
+    doc.build(story, onFirstPage=cover_template, onLaterPages=page_bg)
+    print("Done")
+
+build_pdf("/mnt/user-data/outputs/Sub140_HM_Plan_Jun14_Oct18.pdf")
+PYEOF
+echo "written"
+Output
+
+written
